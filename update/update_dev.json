@@ -1,6 +1,6 @@
 {
-  "version": "21.49.127 (patchesv2.6.0-dev.10)",
-  "versionCode": 160,
-  "zipUrl": "https://github.com/tongduychuong/yt_patch_nonroot_root/releases/download/dev-21.49.127-20261211-111603-20640/youtube_dev_root_mount_21.49.127_Magisk.zip",
+  "version": "21.49.127 (patchesv2.6.0-dev.11)",
+  "versionCode": 161,
+  "zipUrl": "https://github.com/tongduychuong/yt_patch_nonroot_root/releases/download/dev-21.49.127-20261212-113624-9626/youtube_dev_root_mount_21.49.127_Magisk.zip",
   "changelog": "https://raw.githubusercontent.com/tongduychuong/yt_patch_nonroot_root/main/update/changelog_dev.md"
 }
