@@ -1,4 +1,4 @@
-# 🚀 YouTube Morphe Root Mount - Auto Builder
+# 🚀 YT Morphe Root Mount - Auto Builder
 
 Kho lưu trữ này sử dụng **GitHub Actions** để tự động kiểm tra bản vá mới nhất từ [Morphe Patches](https://github.com/MorpheApp/morphe-patches), tải xuống phiên bản YouTube tương ứng, và đóng gói thành **Magisk/KernelSU Root Mount Module** cùng file APK hoàn chỉnh.
 
