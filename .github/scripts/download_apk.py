@@ -39,7 +39,7 @@ def sleep(sec):
     time.sleep(sec)
 
 
-def fetch_html(url):
+def fetch_html(url, referer=None):
     """
     Download HTML page with aria2c and return it as text.
     """
@@ -47,27 +47,39 @@ def fetch_html(url):
     temp_name = "page.html"
     temp_path = os.path.join(temp_dir, temp_name)
 
+    cmd = [
+        "aria2c",
+        "--console-log-level=error",
+        "--summary-interval=0",
+        "--download-result=hide",
+        "--allow-overwrite=true",
+        "--auto-file-renaming=false",
+        "--file-allocation=none",
+        "--follow-metalink=false",
+        "-x",
+        "1",
+        "-s",
+        "1",
+        "--max-tries=3",
+        "--retry-wait=2",
+        "--timeout=60",
+        "--connect-timeout=30",
+        "--header=Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "--header=Accept-Language: en-US,en;q=0.9",
+        "-U",
+        UA,
+        "-d",
+        temp_dir,
+        "-o",
+        temp_name,
+    ]
+    if referer:
+        cmd.extend(["--referer", referer])
+    cmd.append(url)
+
     try:
         result = subprocess.run(
-            [
-                "aria2c",
-                "--quiet=true",
-                "--console-log-level=error",
-                "--allow-overwrite=true",
-                "--auto-file-renaming=false",
-                "--file-allocation=none",
-                "--max-tries=3",
-                "--retry-wait=2",
-                "--timeout=60",
-                "--connect-timeout=30",
-                "-U",
-                UA,
-                "-d",
-                temp_dir,
-                "-o",
-                temp_name,
-                url,
-            ],
+            cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -76,12 +88,16 @@ def fetch_html(url):
         )
 
         if result.returncode != 0:
-            err = (result.stderr or "").strip()
-            if err:
-                print(f"aria2c error: {err}")
+            details = "\n".join(
+                part.strip()
+                for part in (result.stderr, result.stdout)
+                if part and part.strip()
+            )
+            print(f"aria2c failed (exit code {result.returncode}): {details or 'no output'}")
             return ""
 
         if not os.path.exists(temp_path):
+            print("aria2c error: output file was not created")
             return ""
 
         with open(temp_path, "r", encoding="utf-8", errors="ignore") as f:
@@ -95,9 +111,9 @@ def fetch_html(url):
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def download(url, filename):
+def download(url, filename, referer=None):
     """
-    Download binary APK with aria2c.
+    Download binary APK with aria2c (falls back to single connection if blocked).
     """
     abs_path = os.path.abspath(filename)
     out_dir = os.path.dirname(abs_path)
@@ -105,35 +121,47 @@ def download(url, filename):
 
     os.makedirs(out_dir, exist_ok=True)
 
-    subprocess.run(
-        [
-            "aria2c",
-            "-x",
-            "16",
-            "-s",
-            "16",
-            "-k",
-            "1M",
-            "--continue=true",
-            "--allow-overwrite=true",
-            "--auto-file-renaming=false",
-            "--file-allocation=none",
-            "--max-tries=5",
-            "--retry-wait=2",
-            "--timeout=180",
-            "--connect-timeout=30",
-            "--summary-interval=0",
-            "--console-log-level=warn",
-            "-U",
-            UA,
-            "-d",
-            out_dir,
-            "-o",
-            out_name,
-            url,
-        ],
-        check=True,
-    )
+    base_cmd = [
+        "aria2c",
+        "--continue=true",
+        "--allow-overwrite=true",
+        "--auto-file-renaming=false",
+        "--file-allocation=none",
+        "--follow-metalink=false",
+        "--max-tries=5",
+        "--retry-wait=2",
+        "--timeout=180",
+        "--connect-timeout=30",
+        "--summary-interval=0",
+        "--console-log-level=warn",
+        "-U",
+        UA,
+        "-d",
+        out_dir,
+        "-o",
+        out_name,
+    ]
+    if referer:
+        base_cmd.extend(["--referer", referer])
+
+    multi_cmd = base_cmd + ["-x", "4", "-s", "4", "-k", "1M", url]
+    try:
+        subprocess.run(multi_cmd, check=True)
+    except subprocess.CalledProcessError as e:
+        print(f"aria2c multi-connection failed (exit code {e.returncode}), retrying single connection...")
+        if os.path.exists(abs_path):
+            try:
+                os.remove(abs_path)
+            except Exception:
+                pass
+        aria2_ctrl = abs_path + ".aria2"
+        if os.path.exists(aria2_ctrl):
+            try:
+                os.remove(aria2_ctrl)
+            except Exception:
+                pass
+        single_cmd = base_cmd + ["-x", "1", "-s", "1", url]
+        subprocess.run(single_cmd, check=True)
 
 
 def clean_url(url):
@@ -357,7 +385,7 @@ def candidate(relative_path, number):
         # STEP 3: Download page
         # ----------------------------------------------------
 
-        html2 = fetch_html(download_page)
+        html2 = fetch_html(download_page, referer=page)
 
         if not html2:
             raise Exception("Không tải được download page")
@@ -387,7 +415,7 @@ def candidate(relative_path, number):
 
             sleep(1)
 
-            html2 = fetch_html(download_page)
+            html2 = fetch_html(download_page, referer=page)
 
             real_url = find_here(html2)
 
@@ -413,7 +441,7 @@ def candidate(relative_path, number):
         print()
         print("Downloading APK...")
 
-        download(real_url, temp)
+        download(real_url, temp, referer=download_page)
 
         # ----------------------------------------------------
         # STEP 6: Validate file
