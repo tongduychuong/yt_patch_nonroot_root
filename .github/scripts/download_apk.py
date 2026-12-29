@@ -2,6 +2,7 @@ import os
 import sys
 import subprocess
 import shutil
+import tempfile
 import urllib.parse
 import time
 import re
@@ -38,57 +39,100 @@ def sleep(sec):
     time.sleep(sec)
 
 
-def wget(url):
+def fetch_html(url):
     """
-    Download HTML page and return it as text.
+    Download HTML page with aria2c and return it as text.
     """
+    temp_dir = tempfile.mkdtemp(prefix="aria2c_html_")
+    temp_name = "page.html"
+    temp_path = os.path.join(temp_dir, temp_name)
+
     try:
         result = subprocess.run(
             [
-                "wget",
-                "-q",
-                "--max-redirect=10",
+                "aria2c",
+                "--quiet=true",
+                "--console-log-level=error",
+                "--allow-overwrite=true",
+                "--auto-file-renaming=false",
+                "--file-allocation=none",
+                "--max-tries=3",
+                "--retry-wait=2",
                 "--timeout=60",
-                "--tries=3",
+                "--connect-timeout=30",
                 "-U",
                 UA,
+                "-d",
+                temp_dir,
+                "-o",
+                temp_name,
                 url,
-                "-O",
-                "-"
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
-            errors="ignore"
+            errors="ignore",
         )
 
-        return result.stdout
+        if result.returncode != 0:
+            err = (result.stderr or "").strip()
+            if err:
+                print(f"aria2c error: {err}")
+            return ""
+
+        if not os.path.exists(temp_path):
+            return ""
+
+        with open(temp_path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read()
 
     except Exception as e:
-        print(f"wget error: {e}")
+        print(f"aria2c error: {e}")
         return ""
+
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def download(url, filename):
     """
-    Download binary APK.
+    Download binary APK with aria2c.
     """
+    abs_path = os.path.abspath(filename)
+    out_dir = os.path.dirname(abs_path)
+    out_name = os.path.basename(abs_path)
+
+    os.makedirs(out_dir, exist_ok=True)
+
     subprocess.run(
         [
-            "wget",
-            "-q",
-            "--show-progress",
-            "--max-redirect=10",
+            "aria2c",
+            "-x",
+            "16",
+            "-s",
+            "16",
+            "-k",
+            "1M",
+            "--continue=true",
+            "--allow-overwrite=true",
+            "--auto-file-renaming=false",
+            "--file-allocation=none",
+            "--max-tries=5",
+            "--retry-wait=2",
             "--timeout=180",
-            "--tries=5",
+            "--connect-timeout=30",
+            "--summary-interval=0",
+            "--console-log-level=warn",
             "-U",
             UA,
+            "-d",
+            out_dir,
+            "-o",
+            out_name,
             url,
-            "-O",
-            filename
         ],
-        check=True
+        check=True,
     )
 
 
@@ -263,7 +307,7 @@ def candidate(relative_path, number):
         # STEP 1: APKMirror version page
         # ----------------------------------------------------
 
-        html = wget(page)
+        html = fetch_html(page)
 
         if not html:
             raise Exception("Không tải được APKMirror page")
@@ -293,7 +337,7 @@ def candidate(relative_path, number):
 
             sleep(1)
 
-            html = wget(page)
+            html = fetch_html(page)
 
             button = find_download_button(html)
 
@@ -313,7 +357,7 @@ def candidate(relative_path, number):
         # STEP 3: Download page
         # ----------------------------------------------------
 
-        html2 = wget(download_page)
+        html2 = fetch_html(download_page)
 
         if not html2:
             raise Exception("Không tải được download page")
@@ -343,7 +387,7 @@ def candidate(relative_path, number):
 
             sleep(1)
 
-            html2 = wget(download_page)
+            html2 = fetch_html(download_page)
 
             real_url = find_here(html2)
 
@@ -457,7 +501,7 @@ def main():
     print("YouTube APKMirror Downloader")
     print("======================================")
     print("VERSION:", version)
-    print("METHOD: wget")
+    print("METHOD: aria2c")
     print("======================================")
 
     for i, path in enumerate(candidates, start=1):

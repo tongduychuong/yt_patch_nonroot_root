@@ -67,10 +67,10 @@ jobs:
           distribution: 'zulu'
           java-version: '21'
 
-      - name: Install p7zip & Zip
+      - name: Install p7zip, Zip & aria2
         run: |
           sudo apt-get update
-          sudo apt-get install -y p7zip-full zip jq
+          sudo apt-get install -y p7zip-full zip jq aria2
           BUILD_TOOLS_PATH=$(find "$ANDROID_HOME/build-tools/" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
           echo "$BUILD_TOOLS_PATH" >> "$GITHUB_PATH"
 
@@ -252,10 +252,10 @@ jobs:
           distribution: 'zulu'
           java-version: '21'
 
-      - name: Install p7zip & Zip
+      - name: Install p7zip, Zip & aria2
         run: |
           sudo apt-get update
-          sudo apt-get install -y p7zip-full zip jq
+          sudo apt-get install -y p7zip-full zip jq aria2
           BUILD_TOOLS_PATH=$(find "$ANDROID_HOME/build-tools/" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
           echo "$BUILD_TOOLS_PATH" >> "$GITHUB_PATH"
 
