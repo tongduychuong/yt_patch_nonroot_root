@@ -325,18 +325,114 @@ def check_file(filename):
     return "invalid"
 
 
+def inspect_apk_abis(filename):
+    """
+    Return sorted list of ABI directories inside an APK (e.g. ['arm64-v8a']).
+    """
+    abis = set()
+    try:
+        with zipfile.ZipFile(filename, "r") as zf:
+            for name in zf.namelist():
+                if name.startswith("lib/"):
+                    parts = name.split("/")
+                    if len(parts) >= 3 and parts[1]:
+                        abis.add(parts[1])
+    except Exception:
+        pass
+    return sorted(abis)
+
+
+def discover_candidates_from_release_page():
+    """
+    Parse the APKMirror release page to prioritize standalone arm64-v8a APK variants.
+    Returns list of relative paths (without '/apk/' prefix) sorted by preference.
+    """
+    release_rel = f"google-inc/youtube/youtube-{V}-release/"
+    release_url = f"{BASE}/apk/{release_rel}"
+
+    print(f"Scanning release page for arm64-v8a APK: {release_url}")
+    html = fetch_html(release_url)
+    if not html:
+        print("Could not fetch release page; using fallback candidate list.")
+        return []
+
+    link_pattern = re.compile(
+        rf'/apk/({re.escape(release_rel)}[^"\'\s?#]+-android-apk-download/)',
+        re.IGNORECASE,
+    )
+
+    seen = set()
+    scored = []
+
+    for match in link_pattern.finditer(html):
+        rel_path = match.group(1)
+        if rel_path in seen:
+            continue
+        seen.add(rel_path)
+
+        # Scope snippet strictly to the current table-row when present
+        row_start = html.rfind("table-row", max(0, match.start() - 800), match.start())
+        start = row_start if row_start != -1 else max(0, match.start() - 120)
+        end = min(len(html), match.end() + 1800)
+        next_row = html.find("table-row", match.end())
+        if next_row != -1 and next_row < end:
+            end = next_row
+        snippet = html[start:end]
+        snippet_text = " ".join(re.sub(r"<[^>]+>", " ", snippet).split()).lower()
+
+        # Skip APK bundles immediately (note: both APK and BUNDLE use class "apkm-badge")
+        if re.search(r"\bbundle\b", snippet_text):
+            continue
+
+        has_arm64 = "arm64-v8a" in snippet_text or "arm64" in snippet_text
+        has_other_abi = any(
+            abi in snippet_text
+            for abi in ("armeabi-v7a", "armeabi", "x86_64", "x86", "universal")
+        )
+        is_nodpi = "nodpi" in snippet_text
+
+        if has_arm64 and not has_other_abi and is_nodpi:
+            score = 0
+            label = "arm64-v8a nodpi"
+        elif has_arm64 and not has_other_abi:
+            score = 1
+            label = "arm64-v8a"
+        elif has_arm64:
+            score = 2
+            label = "multi-arch incl. arm64-v8a"
+        elif "universal" in snippet_text:
+            score = 3
+            label = "universal"
+        else:
+            score = 4
+            label = "other apk"
+
+        scored.append((score, rel_path, label))
+
+    scored.sort(key=lambda item: (item[0], item[1]))
+
+    if scored:
+        print(f"Found {len(scored)} non-bundle APK candidate(s) (sorted by arm64-v8a priority):")
+        for score, rel_path, label in scored:
+            print(f"  [p{score} | {label}] {rel_path}")
+    else:
+        print("No APK candidates parsed from release page; using fallback list.")
+
+    return [rel_path for _, rel_path, _ in scored]
+
+
 # ============================================================
 # CANDIDATE PROCESSOR
 # ============================================================
 
-def candidate(relative_path, number):
+def candidate(relative_path, number, total):
     page = f"{BASE}/apk/{relative_path}"
     temp = f"youtube-{os.getpid()}-{number}.tmp"
     t0 = time.monotonic()
 
     print()
     print("======================================")
-    print(f"CANDIDATE {number}/4")
+    print(f"CANDIDATE {number}/{total}")
     print(page)
     print("======================================")
 
@@ -471,6 +567,7 @@ def candidate(relative_path, number):
         shutil.move(temp, output)
 
         size_mb = os.path.getsize(output) / 1024 / 1024
+        abis = inspect_apk_abis(output)
         total_sec = time.monotonic() - t0
         speed_mb_s = (size_mb / dl_sec) if dl_sec > 0 else 0.0
 
@@ -480,6 +577,7 @@ def candidate(relative_path, number):
         print("======================================")
         print("FILE:", output)
         print("SIZE:", f"{size_mb:.2f} MB")
+        print("ABIS:", ", ".join(abis) if abis else "unknown")
         print("TIME:", f"dl={dl_sec:.1f}s ({speed_mb_s:.2f} MB/s) | total={total_sec:.1f}s")
         print()
 
@@ -504,7 +602,7 @@ def candidate(relative_path, number):
 # ============================================================
 
 def main():
-    candidates = [
+    fallback_candidates = [
         f"google-inc/youtube/youtube-{V}-release/"
         f"youtube-{V}-2-android-apk-download/",
 
@@ -522,11 +620,18 @@ def main():
     print("YouTube APKMirror Downloader")
     print("======================================")
     print("VERSION:", version)
+    print("ARCH PRIORITY: arm64-v8a -> fallback")
     print(f"METHOD: curl/wget (HTML) + aria2c (APK, fallback wget/urllib) | aria2c={bool(shutil.which('aria2c'))}")
     print("======================================")
 
+    candidates = discover_candidates_from_release_page()
+    for path in fallback_candidates:
+        if path not in candidates:
+            candidates.append(path)
+
+    total = len(candidates)
     for i, path in enumerate(candidates, start=1):
-        if candidate(path, i):
+        if candidate(path, i, total):
             return
 
     raise Exception(

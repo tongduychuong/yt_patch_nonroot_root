@@ -7,13 +7,13 @@ PATCHES_VER="${PATCH_TAG}"
 if [ "$BUILD_MODE" == "dev" ]; then
   MODULE_ID="youtube-morphe-dev-mount-root"
   MODULE_NAME="YouTube Morphe Dev (Mount Root)"
-  APK_OUT="youtube_dev_${YT_VERSION}.apk"
+  APK_OUT="youtube_dev_${YT_VERSION}_arm64-v8a.apk"
   ZIP_OUT="youtube_dev_root_mount_${YT_VERSION}_Magisk.zip"
   UPDATE_JSON_PATH="https://raw.githubusercontent.com/tongduychuong/yt_patch_nonroot_root/main/update/update_dev.json"
 else
   MODULE_ID="youtube-morphe-mount-root"
   MODULE_NAME="YouTube Morphe (Mount Root)"
-  APK_OUT="youtube_${YT_VERSION}.apk"
+  APK_OUT="youtube_${YT_VERSION}_arm64-v8a.apk"
   ZIP_OUT="youtube_root_mount_${YT_VERSION}_Magisk.zip"
   UPDATE_JSON_PATH="https://raw.githubusercontent.com/tongduychuong/yt_patch_nonroot_root/main/update/update.json"
 fi
@@ -39,6 +39,14 @@ java -jar morphe-cli.jar patch -p patches.mpp \
   -d "Custom branding" \
   -e "" \
   --out "unaligned_non_root.apk" youtube.apk
+
+# Chỉ giữ kiến trúc arm64-v8a cho bản Non-Root để giảm dung lượng
+if unzip -l unaligned_non_root.apk | grep -q "lib/arm64-v8a/"; then
+  echo "- Đang lọc chỉ giữ kiến trúc arm64-v8a cho bản Non-Root..."
+  zip -d unaligned_non_root.apk "lib/armeabi-v7a/*" "lib/armeabi/*" "lib/x86/*" "lib/x86_64/*" || true
+else
+  echo "- CẢNH BÁO: Không tìm thấy lib/arm64-v8a/, giữ nguyên lib hiện có."
+fi
 
 zipalign -v -f 4 unaligned_non_root.apk aligned_non_root.apk
 apksigner sign --ks "$KS_PATH" --ks-pass pass:"$KS_PASS" --ks-key-alias "$KS_ALIAS" --key-pass pass:"$KS_KEY_PASS" --out "$APK_OUT" aligned_non_root.apk

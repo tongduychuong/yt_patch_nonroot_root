@@ -140,10 +140,10 @@ jobs:
       - name: Prepare Stable Release
         run: |
           mkdir -p release_files
-          test -f "youtube_${YT_VERSION}.apk" || { echo "ERROR: Stable APK not found."; exit 1; }
+          test -f "youtube_${YT_VERSION}_arm64-v8a.apk" || { echo "ERROR: Stable APK not found."; exit 1; }
           test -f "youtube_root_mount_${YT_VERSION}_Magisk.zip" || { echo "ERROR: Stable Magisk ZIP not found."; exit 1; }
 
-          mv "youtube_${YT_VERSION}.apk" release_files/
+          mv "youtube_${YT_VERSION}_arm64-v8a.apk" release_files/
           mv "youtube_root_mount_${YT_VERSION}_Magisk.zip" release_files/
 
           STABLE_TAG="${{ needs.check-updates.outputs.latest_stable_tag }}"
@@ -325,10 +325,10 @@ jobs:
       - name: Prepare Dev Release
         run: |
           mkdir -p release_files
-          test -f "youtube_dev_${YT_VERSION}.apk" || { echo "ERROR: Dev APK not found."; exit 1; }
+          test -f "youtube_dev_${YT_VERSION}_arm64-v8a.apk" || { echo "ERROR: Dev APK not found."; exit 1; }
           test -f "youtube_dev_root_mount_${YT_VERSION}_Magisk.zip" || { echo "ERROR: Dev Magisk ZIP not found."; exit 1; }
 
-          mv "youtube_dev_${YT_VERSION}.apk" release_files/
+          mv "youtube_dev_${YT_VERSION}_arm64-v8a.apk" release_files/
           mv "youtube_dev_root_mount_${YT_VERSION}_Magisk.zip" release_files/
 
           DEV_TAG="${{ needs.check-updates.outputs.latest_dev_tag }}"
