@@ -397,8 +397,13 @@ def discover_candidates_from_release_page():
         elif has_arm64 and not has_other_abi:
             score = 1
             label = "arm64-v8a"
+        elif has_arm64:
+            score = 2
+            label = "multi-arch incl. arm64-v8a"
+        elif "universal" in snippet_text:
+            score = 3
+            label = "universal"
         else:
-            # Chỉ lấy đúng bản arm64-v8a riêng để giảm dung lượng cho cả Root và Non-Root
             continue
 
         scored.append((score, rel_path, label))
@@ -406,11 +411,11 @@ def discover_candidates_from_release_page():
     scored.sort(key=lambda item: (item[0], item[1]))
 
     if scored:
-        print(f"Found {len(scored)} arm64-v8a APK candidate(s):")
+        print(f"Found {len(scored)} APK candidate(s) (arm64-v8a priority):")
         for score, rel_path, label in scored:
             print(f"  [p{score} | {label}] {rel_path}")
     else:
-        print("No standalone arm64-v8a APK candidates parsed from release page.")
+        print("No APK candidates parsed from release page; using fallback list.")
 
     return [rel_path for _, rel_path, _ in scored]
 
@@ -547,12 +552,17 @@ def candidate(relative_path, number, total):
                     os.remove(stale)
             return False
 
-        if abis and abis != ["arm64-v8a"]:
-            print(f"Not standalone arm64-v8a (found: {', '.join(abis)}) - skip.")
+        if abis and "arm64-v8a" not in abis:
+            print(f"Missing arm64-v8a ABI (found: {', '.join(abis)}) - skip.")
             for stale in (temp, f"{temp}.aria2"):
                 if os.path.exists(stale):
                     os.remove(stale)
             return False
+
+        if abis == ["arm64-v8a"]:
+            found_label = "ARM64-V8A APK FOUND"
+        else:
+            found_label = "NORMAL APK FOUND (fallback multi-arch, contains arm64-v8a)"
 
         # ----------------------------------------------------
         # STEP 7: Move final APK
@@ -574,7 +584,7 @@ def candidate(relative_path, number, total):
 
         print()
         print("======================================")
-        print("ARM64-V8A APK FOUND")
+        print(found_label)
         print("======================================")
         print("FILE:", output)
         print("SIZE:", f"{size_mb:.2f} MB")
@@ -621,14 +631,14 @@ def main():
     print("YouTube APKMirror Downloader")
     print("======================================")
     print("VERSION:", version)
-    print("ARCH: arm64-v8a ONLY")
+    print("ARCH: arm64-v8a priority (fallback universal incl. arm64-v8a)")
     print(f"METHOD: curl/wget (HTML) + aria2c (APK, fallback wget/urllib) | aria2c={bool(shutil.which('aria2c'))}")
     print("======================================")
 
     candidates = discover_candidates_from_release_page()
-    if not candidates:
-        print("Using fallback candidate URLs (will strictly verify arm64-v8a after download).")
-        candidates = fallback_candidates
+    for path in fallback_candidates:
+        if path not in candidates:
+            candidates.append(path)
 
     total = len(candidates)
     for i, path in enumerate(candidates, start=1):
@@ -636,7 +646,7 @@ def main():
             return
 
     raise Exception(
-        f"Không tìm thấy NORMAL APK arm64-v8a cho {version}"
+        f"Không tìm thấy NORMAL APK có arm64-v8a cho {version}"
     )
 
 
