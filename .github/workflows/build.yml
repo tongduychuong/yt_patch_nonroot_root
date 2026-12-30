@@ -75,6 +75,8 @@ jobs:
           echo "$BUILD_TOOLS_PATH" >> "$GITHUB_PATH"
 
       - name: Download Stable APK
+        env:
+          ALLOW_BUNDLE: "1"
         run: |
           VERSION=$(tr -d '\r\n' < version.txt | sed 's/^[vV]//' | xargs)
           if [ -z "$VERSION" ]; then
@@ -95,6 +97,16 @@ jobs:
             exit 1
           fi
           mv "$JAR_FILE" morphe-cli.jar
+
+          if [ -f "youtube.apkm" ]; then
+            gh release download --repo REAndroid/APKEditor --pattern "APKEditor-*.jar" --clobber
+            APKEDITOR_FILE=$(find . -maxdepth 1 -type f -name "APKEditor-*.jar" | head -n 1)
+            if [ -z "$APKEDITOR_FILE" ]; then
+              echo "ERROR: APKEditor JAR not found."
+              exit 1
+            fi
+            mv "$APKEDITOR_FILE" apkeditor.jar
+          fi
 
           PATCH_TAG="${{ needs.check-updates.outputs.latest_stable_tag }}"
           if [ -z "$PATCH_TAG" ] \vert{}\vert{} [ "$PATCH_TAG" = "null" ]; then
@@ -260,6 +272,8 @@ jobs:
           echo "$BUILD_TOOLS_PATH" >> "$GITHUB_PATH"
 
       - name: Download Dev APK
+        env:
+          ALLOW_BUNDLE: "1"
         run: |
           VERSION_DEV=$(tr -d '\r\n' < version_dev.txt | sed 's/^[vV]//' | xargs)
           if [ -z "$VERSION_DEV" ]; then
@@ -280,6 +294,16 @@ jobs:
             exit 1
           fi
           mv "$JAR_FILE" morphe-cli.jar
+
+          if [ -f "youtube.apkm" ]; then
+            gh release download --repo REAndroid/APKEditor --pattern "APKEditor-*.jar" --clobber
+            APKEDITOR_FILE=$(find . -maxdepth 1 -type f -name "APKEditor-*.jar" | head -n 1)
+            if [ -z "$APKEDITOR_FILE" ]; then
+              echo "ERROR: APKEditor JAR not found."
+              exit 1
+            fi
+            mv "$APKEDITOR_FILE" apkeditor.jar
+          fi
 
           PATCH_TAG="${{ needs.check-updates.outputs.latest_dev_tag }}"
           if [ -z "$PATCH_TAG" ] \vert{}\vert{} [ "$PATCH_TAG" = "null" ]; then

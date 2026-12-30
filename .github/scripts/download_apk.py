@@ -31,6 +31,7 @@ BASE = "https://www.apkmirror.com"
 V = version.replace(".", "-")
 UA = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36"
 ARIA2_CONNECTIONS = os.environ.get("ARIA2_CONNECTIONS", "8").strip() or "8"
+ALLOW_BUNDLE = os.environ.get("ALLOW_BUNDLE", "0").strip().lower() in ("1", "true", "yes")
 MAX_HTML_RETRIES = 3
 
 
@@ -342,15 +343,36 @@ def inspect_apk_abis(filename):
     return sorted(abis)
 
 
+def inspect_apkm_bundle(filename):
+    """
+    Validate a .apkm bundle archive and return (is_valid, has_arm64_split, apk_entries).
+    """
+    try:
+        with zipfile.ZipFile(filename, "r") as zf:
+            apk_entries = sorted(n for n in zf.namelist() if n.lower().endswith(".apk"))
+            has_base = any(os.path.basename(n) == "base.apk" for n in apk_entries)
+            has_arm64 = any("arm64" in os.path.basename(n).lower() for n in apk_entries)
+            return has_base, has_arm64, apk_entries
+    except Exception as e:
+        print(f"Bundle check error: {e}")
+        return False, False, []
+
+
 def discover_candidates_from_release_page():
     """
-    Parse the APKMirror release page to prioritize standalone arm64-v8a APK variants.
-    Returns list of relative paths (without '/apk/' prefix) sorted by preference.
+    Parse the APKMirror release page to prioritize arm64-v8a variants.
+    Priority order:
+      - p0: standalone APK arm64-v8a nodpi
+      - p1: standalone APK arm64-v8a
+      - p2: BUNDLE (.apkm) arm64-v8a (only when ALLOW_BUNDLE=1)
+      - p3: standalone APK multi-arch incl. arm64-v8a
+      - p4: standalone APK universal
+    Returns list of (relative_path, is_bundle) sorted by preference.
     """
     release_rel = f"google-inc/youtube/youtube-{V}-release/"
     release_url = f"{BASE}/apk/{release_rel}"
 
-    print(f"Scanning release page for arm64-v8a APK: {release_url}")
+    print(f"Scanning release page for arm64-v8a variants (ALLOW_BUNDLE={ALLOW_BUNDLE}): {release_url}")
     html = fetch_html(release_url)
     if not html:
         print("Could not fetch release page; using fallback candidate list.")
@@ -380,10 +402,7 @@ def discover_candidates_from_release_page():
         snippet = html[start:end]
         snippet_text = " ".join(re.sub(r"<[^>]+>", " ", snippet).split()).lower()
 
-        # Skip APK bundles immediately (note: both APK and BUNDLE use class "apkm-badge")
-        if re.search(r"\bbundle\b", snippet_text):
-            continue
-
+        is_bundle = bool(re.search(r"\bbundle\b", snippet_text))
         has_arm64 = "arm64-v8a" in snippet_text or "arm64" in snippet_text
         has_other_abi = any(
             abi in snippet_text
@@ -391,47 +410,54 @@ def discover_candidates_from_release_page():
         )
         is_nodpi = "nodpi" in snippet_text
 
-        if has_arm64 and not has_other_abi and is_nodpi:
+        if is_bundle:
+            if ALLOW_BUNDLE and has_arm64 and not has_other_abi:
+                score = 2
+                label = "BUNDLE arm64-v8a"
+            else:
+                continue
+        elif has_arm64 and not has_other_abi and is_nodpi:
             score = 0
-            label = "arm64-v8a nodpi"
+            label = "APK arm64-v8a nodpi"
         elif has_arm64 and not has_other_abi:
             score = 1
-            label = "arm64-v8a"
+            label = "APK arm64-v8a"
         elif has_arm64:
-            score = 2
-            label = "multi-arch incl. arm64-v8a"
-        elif "universal" in snippet_text:
             score = 3
-            label = "universal"
+            label = "APK multi-arch incl. arm64-v8a"
+        elif "universal" in snippet_text:
+            score = 4
+            label = "APK universal"
         else:
             continue
 
-        scored.append((score, rel_path, label))
+        scored.append((score, rel_path, is_bundle, label))
 
     scored.sort(key=lambda item: (item[0], item[1]))
 
     if scored:
-        print(f"Found {len(scored)} APK candidate(s) (arm64-v8a priority):")
-        for score, rel_path, label in scored:
+        print(f"Found {len(scored)} candidate(s) (arm64-v8a priority):")
+        for score, rel_path, _, label in scored:
             print(f"  [p{score} | {label}] {rel_path}")
     else:
-        print("No APK candidates parsed from release page; using fallback list.")
+        print("No candidates parsed from release page; using fallback list.")
 
-    return [rel_path for _, rel_path, _ in scored]
+    return [(rel_path, is_bundle) for _, rel_path, is_bundle, _ in scored]
 
 
 # ============================================================
 # CANDIDATE PROCESSOR
 # ============================================================
 
-def candidate(relative_path, number, total):
+def candidate(relative_path, number, total, expect_bundle=False):
     page = f"{BASE}/apk/{relative_path}"
     temp = f"youtube-{os.getpid()}-{number}.tmp"
     t0 = time.monotonic()
 
+    kind_label = "BUNDLE arm64-v8a" if expect_bundle else "APK"
     print()
     print("======================================")
-    print(f"CANDIDATE {number}/{total}")
+    print(f"CANDIDATE {number}/{total} ({kind_label})")
     print(page)
     print("======================================")
 
@@ -462,7 +488,7 @@ def candidate(relative_path, number, total):
         if not button:
             raise Exception("Không tìm thấy downloadButton")
 
-        if is_bundle_button_text(button_text):
+        if is_bundle_button_text(button_text) and not (ALLOW_BUNDLE and expect_bundle):
             print(f"Download button indicates bundle ('{button_text}') - skip before downloading.")
             return False
 
@@ -507,7 +533,11 @@ def candidate(relative_path, number, total):
             raise Exception("Final download URL không hợp lệ")
 
         remote_name = peek_remote_filename(real_url)
-        if remote_name.lower().endswith((".apkm", ".xapk", ".apks")):
+        remote_lower = remote_name.lower()
+        if remote_lower.endswith((".xapk", ".apks")):
+            print(f"Remote filename is unsupported bundle ({remote_name}) - skip before downloading.")
+            return False
+        if remote_lower.endswith(".apkm") and not (ALLOW_BUNDLE and expect_bundle):
             print(f"Remote filename is bundle ({remote_name}) - skip before downloading.")
             return False
 
@@ -529,21 +559,62 @@ def candidate(relative_path, number, total):
         dl_sec = time.monotonic() - dl_start
 
         # ----------------------------------------------------
-        # STEP 6: Validate file & ABI (strictly arm64-v8a)
+        # STEP 6: Validate file & ABI
         # ----------------------------------------------------
 
         file_type = check_file(temp)
+        if file_type == "bundle":
+            if not (ALLOW_BUNDLE and expect_bundle):
+                print()
+                print(f"FILE TYPE: bundle (via {tool_used} in {dl_sec:.1f}s)")
+                print("Bundle detected - skip.")
+                for stale in (temp, f"{temp}.aria2"):
+                    if os.path.exists(stale):
+                        os.remove(stale)
+                return False
+
+            has_base, has_arm64, apk_entries = inspect_apkm_bundle(temp)
+            print()
+            print(
+                f"FILE TYPE: bundle | base={has_base} | arm64_split={has_arm64} "
+                f"| splits={len(apk_entries)} (via {tool_used} in {dl_sec:.1f}s)"
+            )
+
+            if not has_base or not has_arm64:
+                print("Bundle missing base.apk or arm64-v8a split - skip.")
+                for stale in (temp, f"{temp}.aria2"):
+                    if os.path.exists(stale):
+                        os.remove(stale)
+                return False
+
+            base_stem, _ = os.path.splitext(output_filename)
+            output = base_stem + ".apkm"
+            out_parent = os.path.dirname(os.path.abspath(output))
+            if out_parent:
+                os.makedirs(out_parent, exist_ok=True)
+            if os.path.exists(output):
+                os.remove(output)
+            shutil.move(temp, output)
+
+            size_mb = os.path.getsize(output) / 1024 / 1024
+            total_sec = time.monotonic() - t0
+            speed_mb_s = (size_mb / dl_sec) if dl_sec > 0 else 0.0
+
+            print()
+            print("======================================")
+            print("ARM64-V8A BUNDLE (.APKM) FOUND")
+            print("======================================")
+            print("FILE:", output)
+            print("SIZE:", f"{size_mb:.2f} MB")
+            print("SPLITS:", len(apk_entries))
+            print("TIME:", f"dl={dl_sec:.1f}s ({speed_mb_s:.2f} MB/s) | total={total_sec:.1f}s")
+            print()
+            return True
+
         abis = inspect_apk_abis(temp) if file_type == "apk" else []
 
         print()
         print(f"FILE TYPE: {file_type} | ABIS: {', '.join(abis) if abis else 'unknown'} (via {tool_used} in {dl_sec:.1f}s)")
-
-        if file_type == "bundle":
-            print("Bundle detected - skip.")
-            for stale in (temp, f"{temp}.aria2"):
-                if os.path.exists(stale):
-                    os.remove(stale)
-            return False
 
         if file_type != "apk":
             print("Invalid APK - skip.")
@@ -631,22 +702,24 @@ def main():
     print("YouTube APKMirror Downloader")
     print("======================================")
     print("VERSION:", version)
-    print("ARCH: arm64-v8a priority (fallback universal incl. arm64-v8a)")
+    print(f"ARCH: arm64-v8a priority (allow_bundle={ALLOW_BUNDLE}, fallback universal APK)")
     print(f"METHOD: curl/wget (HTML) + aria2c (APK, fallback wget/urllib) | aria2c={bool(shutil.which('aria2c'))}")
     print("======================================")
 
     candidates = discover_candidates_from_release_page()
+    seen_paths = {p for p, _ in candidates}
     for path in fallback_candidates:
-        if path not in candidates:
-            candidates.append(path)
+        if path not in seen_paths:
+            candidates.append((path, False))
+            seen_paths.add(path)
 
     total = len(candidates)
-    for i, path in enumerate(candidates, start=1):
-        if candidate(path, i, total):
+    for i, (path, is_bundle) in enumerate(candidates, start=1):
+        if candidate(path, i, total, expect_bundle=is_bundle):
             return
 
     raise Exception(
-        f"Không tìm thấy NORMAL APK có arm64-v8a cho {version}"
+        f"Không tìm thấy NORMAL APK hoặc BUNDLE arm64-v8a cho {version}"
     )
 
 
