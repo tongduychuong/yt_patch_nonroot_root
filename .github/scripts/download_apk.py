@@ -414,6 +414,9 @@ def discover_candidates_from_release_page():
             if ALLOW_BUNDLE and has_arm64 and not has_other_abi:
                 score = 2
                 label = "BUNDLE arm64-v8a"
+            elif ALLOW_BUNDLE and has_arm64:
+                score = 3
+                label = "BUNDLE multi-arch incl. arm64-v8a"
             else:
                 continue
         elif has_arm64 and not has_other_abi and is_nodpi:
@@ -423,10 +426,10 @@ def discover_candidates_from_release_page():
             score = 1
             label = "APK arm64-v8a"
         elif has_arm64:
-            score = 3
+            score = 4
             label = "APK multi-arch incl. arm64-v8a"
         elif "universal" in snippet_text:
-            score = 4
+            score = 5
             label = "APK universal"
         else:
             continue
