@@ -397,26 +397,20 @@ def discover_candidates_from_release_page():
         elif has_arm64 and not has_other_abi:
             score = 1
             label = "arm64-v8a"
-        elif has_arm64:
-            score = 2
-            label = "multi-arch incl. arm64-v8a"
-        elif "universal" in snippet_text:
-            score = 3
-            label = "universal"
         else:
-            score = 4
-            label = "other apk"
+            # Chỉ lấy đúng bản arm64-v8a riêng để giảm dung lượng cho cả Root và Non-Root
+            continue
 
         scored.append((score, rel_path, label))
 
     scored.sort(key=lambda item: (item[0], item[1]))
 
     if scored:
-        print(f"Found {len(scored)} non-bundle APK candidate(s) (sorted by arm64-v8a priority):")
+        print(f"Found {len(scored)} arm64-v8a APK candidate(s):")
         for score, rel_path, label in scored:
             print(f"  [p{score} | {label}] {rel_path}")
     else:
-        print("No APK candidates parsed from release page; using fallback list.")
+        print("No standalone arm64-v8a APK candidates parsed from release page.")
 
     return [rel_path for _, rel_path, _ in scored]
 
@@ -530,13 +524,14 @@ def candidate(relative_path, number, total):
         dl_sec = time.monotonic() - dl_start
 
         # ----------------------------------------------------
-        # STEP 6: Validate file
+        # STEP 6: Validate file & ABI (strictly arm64-v8a)
         # ----------------------------------------------------
 
         file_type = check_file(temp)
+        abis = inspect_apk_abis(temp) if file_type == "apk" else []
 
         print()
-        print(f"FILE TYPE: {file_type} (via {tool_used} in {dl_sec:.1f}s)")
+        print(f"FILE TYPE: {file_type} | ABIS: {', '.join(abis) if abis else 'unknown'} (via {tool_used} in {dl_sec:.1f}s)")
 
         if file_type == "bundle":
             print("Bundle detected - skip.")
@@ -547,6 +542,13 @@ def candidate(relative_path, number, total):
 
         if file_type != "apk":
             print("Invalid APK - skip.")
+            for stale in (temp, f"{temp}.aria2"):
+                if os.path.exists(stale):
+                    os.remove(stale)
+            return False
+
+        if abis and abis != ["arm64-v8a"]:
+            print(f"Not standalone arm64-v8a (found: {', '.join(abis)}) - skip.")
             for stale in (temp, f"{temp}.aria2"):
                 if os.path.exists(stale):
                     os.remove(stale)
@@ -567,13 +569,12 @@ def candidate(relative_path, number, total):
         shutil.move(temp, output)
 
         size_mb = os.path.getsize(output) / 1024 / 1024
-        abis = inspect_apk_abis(output)
         total_sec = time.monotonic() - t0
         speed_mb_s = (size_mb / dl_sec) if dl_sec > 0 else 0.0
 
         print()
         print("======================================")
-        print("NORMAL APK FOUND")
+        print("ARM64-V8A APK FOUND")
         print("======================================")
         print("FILE:", output)
         print("SIZE:", f"{size_mb:.2f} MB")
@@ -620,14 +621,14 @@ def main():
     print("YouTube APKMirror Downloader")
     print("======================================")
     print("VERSION:", version)
-    print("ARCH PRIORITY: arm64-v8a -> fallback")
+    print("ARCH: arm64-v8a ONLY")
     print(f"METHOD: curl/wget (HTML) + aria2c (APK, fallback wget/urllib) | aria2c={bool(shutil.which('aria2c'))}")
     print("======================================")
 
     candidates = discover_candidates_from_release_page()
-    for path in fallback_candidates:
-        if path not in candidates:
-            candidates.append(path)
+    if not candidates:
+        print("Using fallback candidate URLs (will strictly verify arm64-v8a after download).")
+        candidates = fallback_candidates
 
     total = len(candidates)
     for i, path in enumerate(candidates, start=1):
@@ -635,7 +636,7 @@ def main():
             return
 
     raise Exception(
-        f"Không tìm thấy NORMAL APK cho {version}"
+        f"Không tìm thấy NORMAL APK arm64-v8a cho {version}"
     )
 
 
