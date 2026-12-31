@@ -42,23 +42,39 @@ def sleep(sec):
     time.sleep(sec)
 
 
-def fetch_html(url):
+def fetch_html(url, referer=None):
     """
     Download HTML page using curl -> wget -> urllib.
     """
+    req_headers = {
+        "User-Agent": UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Upgrade-Insecure-Requests": "1",
+    }
+    if referer:
+        req_headers["Referer"] = referer
+
     if shutil.which("curl"):
         try:
+            cmd = [
+                "curl",
+                "-fsSL",
+                "--max-redirs", "10",
+                "--connect-timeout", "20",
+                "--max-time", "45",
+                "--retry", "2",
+                "--retry-delay", "2",
+                "-A", UA,
+                "-H", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "-H", "Accept-Language: en-US,en;q=0.9",
+                "-H", "Upgrade-Insecure-Requests: 1",
+            ]
+            if referer:
+                cmd.extend(["-e", referer])
+            cmd.append(url)
             result = subprocess.run(
-                [
-                    "curl",
-                    "-fsSL",
-                    "--max-redirs", "10",
-                    "--connect-timeout", "20",
-                    "--max-time", "45",
-                    "--retry", "2",
-                    "-A", UA,
-                    url,
-                ],
+                cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -67,22 +83,30 @@ def fetch_html(url):
             )
             if result.returncode == 0 and result.stdout:
                 return result.stdout
+            err = (result.stderr or "").strip()
+            print(f"curl failed (code {result.returncode}): {err or 'no output'}")
         except Exception as e:
             print(f"curl error: {e}")
 
     if shutil.which("wget"):
         try:
+            cmd = [
+                "wget",
+                "-q",
+                "--server-response",
+                "--max-redirect=10",
+                "--timeout=45",
+                "--tries=2",
+                "-U", UA,
+                "--header=Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "--header=Accept-Language: en-US,en;q=0.9",
+                "--header=Upgrade-Insecure-Requests: 1",
+            ]
+            if referer:
+                cmd.extend([f"--referer={referer}"])
+            cmd.extend([url, "-O", "-"])
             result = subprocess.run(
-                [
-                    "wget",
-                    "-q",
-                    "--max-redirect=10",
-                    "--timeout=45",
-                    "--tries=2",
-                    "-U", UA,
-                    url,
-                    "-O", "-",
-                ],
+                cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -91,11 +115,13 @@ def fetch_html(url):
             )
             if result.stdout:
                 return result.stdout
+            err_lines = [line.strip() for line in (result.stderr or "").splitlines() if "HTTP/" in line or "ERROR" in line]
+            print(f"wget failed (code {result.returncode}): {' | '.join(err_lines) or 'no output'}")
         except Exception as e:
             print(f"wget error: {e}")
 
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        req = urllib.request.Request(url, headers=req_headers)
         with urllib.request.urlopen(req, timeout=45) as resp:
             return resp.read().decode("utf-8", errors="ignore")
     except Exception as e:
@@ -479,7 +505,7 @@ def candidate(relative_path, number, total):
         # STEP 3: Download page
         # ----------------------------------------------------
 
-        html2 = fetch_html(download_page)
+        html2 = fetch_html(download_page, referer=page)
 
         if not html2:
             raise Exception("Không tải được download page")
@@ -495,7 +521,7 @@ def candidate(relative_path, number, total):
             retry += 1
             print(f"Retry final URL {retry}/{MAX_HTML_RETRIES}...")
             sleep(2)
-            html2 = fetch_html(download_page)
+            html2 = fetch_html(download_page, referer=page)
             real_url = find_here(html2)
 
         if not real_url:
@@ -642,6 +668,8 @@ def main():
 
     total = len(candidates)
     for i, path in enumerate(candidates, start=1):
+        if i > 1:
+            sleep(2)
         if candidate(path, i, total):
             return
 
